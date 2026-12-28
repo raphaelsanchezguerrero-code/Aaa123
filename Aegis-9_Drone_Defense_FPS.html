@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AEGIS-9 — Drone Defense FPS</title>
+  <style>
+    :root { --cyan:#38bdf8; --amber:#f59e0b; --red:#ef4444; --ink:#05080f; }
+    * { box-sizing:border-box; }
+    body { margin:0; overflow:hidden; background:var(--ink); color:#e5e7eb;
+      font-family:"Trebuchet MS",Arial,sans-serif; user-select:none; }
+    canvas { position:fixed; inset:0; width:100%; height:100%; }
+    .hud { position:fixed; z-index:2; inset:0; pointer-events:none; }
+    .top { display:flex; justify-content:space-between; padding:18px; }
+    .panel { background:rgba(8,13,20,.78); border:1px solid rgba(148,163,184,.28);
+      border-radius:10px; backdrop-filter:blur(8px); padding:10px 14px; }
+    #crosshair { position:fixed; z-index:3; left:50%; top:50%; width:26px; height:26px;
+      transform:translate(-50%,-50%); border:2px solid rgba(255,255,255,.9); border-radius:50%;
+      box-shadow:0 0 12px rgba(56,189,248,.8); }
+    #crosshair:before,#crosshair:after { content:""; position:absolute; background:white;
+      left:50%; top:50%; transform:translate(-50%,-50%); }
+    #crosshair:before { width:38px; height:2px; }
+    #crosshair:after { width:2px; height:38px; }
+    #menu { position:fixed; z-index:5; inset:0; display:grid; place-items:center;
+      background:radial-gradient(circle at 50% 20%,rgba(14,116,144,.24),transparent 38%),rgba(3,7,18,.94); }
+    #menu.hide { display:none; }
+    .card { width:min(680px,calc(100% - 32px)); text-align:center;
+      border:1px solid rgba(56,189,248,.45); border-radius:18px; padding:38px 28px;
+      background:rgba(15,23,42,.92); box-shadow:0 25px 90px rgba(0,0,0,.55); }
+    .kicker { color:var(--cyan); letter-spacing:.24em; font-size:12px; font-weight:bold; }
+    h1 { margin:8px 0 6px; font-size:clamp(38px,7vw,78px); letter-spacing:.08em; }
+    h1 span { color:#94a3b8; font-weight:400; }
+    .card p { max-width:520px; margin:12px auto 24px; color:#a8b3c2; line-height:1.6; }
+    button { border:1px solid rgba(56,189,248,.55); color:#eafaff; background:#0c2a38;
+      border-radius:8px; padding:12px 18px; font-weight:bold; cursor:pointer; }
+    button:hover { background:#164e63; }
+    #start { background:linear-gradient(135deg,#22d3ee,#2563eb); border:0; color:#06111f;
+      padding:15px 34px; letter-spacing:.12em; }
+    .bottom { position:absolute; bottom:18px; left:18px; right:18px; display:flex;
+      justify-content:space-between; align-items:flex-end; }
+    .health { width:230px; }
+    .bar { height:8px; background:#1e293b; border-radius:4px; overflow:hidden; margin-top:7px; }
+    #hpbar { width:100%; height:100%; background:#10b981; transition:.2s; }
+    #gameover { display:none; }
+    #gameover.show { display:grid; }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div id="crosshair"></div>
+  <div class="hud">
+    <div class="top">
+      <div class="panel"><strong>TAC-RADAR</strong><div id="score">SCORE 00000</div></div>
+      <div class="panel">VAGUE <strong id="wave">1</strong></div>
+    </div>
+    <div class="bottom">
+      <div class="panel health">ARMURE <strong id="hptext">100%</strong><div class="bar"><div id="hpbar"></div></div></div>
+      <div class="panel">MK-18 &nbsp; <strong id="ammo">30</strong> / 30</div>
+    </div>
+  </div>
+  <div id="menu">
+    <section class="card">
+      <div class="kicker">UNITÉ DE DÉFENSE ANTI-AÉRIENNE</div>
+      <h1>AEGIS-9 <span>OPS</span></h1>
+      <p>Neutralise les essaims de drones dans une arène tactique. Bouge, vise, tire et survie aux vagues ennemies.</p>
+      <button id="start">DÉPLOYER</button>
+      <div style="margin-top:18px;color:#94a3b8;font-size:13px">ZQSD / Flèches · Souris · Clic gauche · R</div>
+    </section>
+  </div>
+  <div id="gameover" class="card" style="position:fixed;z-index:6;left:50%;top:50%;transform:translate(-50%,-50%)">
+    <div class="kicker" style="color:#f87171">SYSTÈME COMPROMIS</div>
+    <h2>MISSION TERMINÉE</h2>
+    <p id="final"></p>
+    <button id="retry">REJOUER</button>
+  </div>
+  <script>
+    const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+    let w,h,raf,last=0,running=false,hp=100,score=0,wave=1,ammo=30,reloading=false;
+    let player={x:0,y:0,angle:0}, keys={}, bullets=[], drones=[], particles=[];
+    const stars=[];
+    function resize(){w=canvas.width=innerWidth*devicePixelRatio;h=canvas.height=innerHeight*devicePixelRatio;canvas.style.width=innerWidth+'px';canvas.style.height=innerHeight+'px';}
+    addEventListener('resize',resize); resize();
+    for(let i=0;i<150;i++) stars.push({x:Math.random()*2000,y:Math.random()*1000,a:Math.random()});
+    function spawn(){const a=Math.random()*Math.PI*2,r=380+Math.random()*150;drones.push({x:player.x+Math.cos(a)*r,y:player.y+Math.sin(a)*r,hp:45+wave*5,speed:70+wave*4,phase:Math.random()*6});}
+    function start(){running=true;hp=100;score=0;wave=1;ammo=30;bullets=[];drones=[];particles=[];player={x:0,y:0,angle:0};for(let i=0;i<5;i++)spawn();document.getElementById('menu').classList.add('hide');document.getElementById('gameover').classList.remove('show');updateHUD();cancelAnimationFrame(raf);last=performance.now();raf=requestAnimationFrame(loop);}
+    function updateHUD(){document.getElementById('score').textContent='SCORE '+String(score).padStart(5,'0');document.getElementById('wave').textContent=wave;document.getElementById('hptext').textContent=hp+'%';document.getElementById('hpbar').style.width=hp+'%';document.getElementById('ammo').textContent=ammo;}
+    function end(){running=false;document.getElementById('final').textContent='Score final : '+score+' — Vague atteinte : '+wave;document.getElementById('gameover').classList.add('show');}
+    function reload(){if(reloading||ammo===30)return;reloading=true;setTimeout(()=>{ammo=30;reloading=false;updateHUD();},1200);}
+    addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(e.key.toLowerCase()==='r')reload();});
+    addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+    canvas.addEventListener('mousemove',e=>{if(!running)return;const sx=e.clientX-innerWidth/2,sy=e.clientY-innerHeight/2;player.angle=Math.atan2(sy,sx);});
+    canvas.addEventListener('mousedown',e=>{if(!running||e.button!==0||reloading)return;if(ammo<=0){reload();return;}ammo--;updateHUD();const spread=(Math.random()-.5)*.04;const a=player.angle+spread;bullets.push({x:player.x,y:player.y,vx:Math.cos(a)*720,vy:Math.sin(a)*720,life:1});});
+    document.getElementById('start').onclick=start;document.getElementById('retry').onclick=start;
+    function loop(now){const dt=Math.min((now-last)/1000,.033);last=now;update(dt);draw(now/1000);if(running)raf=requestAnimationFrame(loop);}
+    function update(dt){
+      let dx=0,dy=0;if(keys.w||keys.arrowup)dy-=1;if(keys.s||keys.arrowdown)dy+=1;if(keys.a||keys.arrowleft)dx-=1;if(keys.d||keys.arrowright)dx+=1;
+      const len=Math.hypot(dx,dy)||1;player.x+=dx/len*220*dt;player.y+=dy/len*220*dt;
+      bullets.forEach(b=>{b.x+=b.vx*dt;b.y+=b.vy*dt;b.life-=dt;});
+      drones.forEach(d=>{d.phase+=dt*3;const ax=player.x-d.x,ay=player.y-d.y,L=Math.hypot(ax,ay)||1;d.x+=ax/L*d.speed*dt;d.y+=ay/L*d.speed*dt;if(L<28){hp=Math.max(0,hp-12);d.x-=ax/L*55;d.y-=ay/L*55;updateHUD();if(hp<=0)end();}});
+      bullets.forEach(b=>drones.forEach(d=>{if(Math.hypot(b.x-d.x,b.y-d.y)<22){d.hp-=34;b.life=0;if(d.hp<=0){score+=100;for(let i=0;i<14;i++)particles.push({x:d.x,y:d.y,vx:(Math.random()-.5)*260,vy:(Math.random()-.5)*260,life:.5});d.hp=-999;}}}));
+      particles.forEach(b=>{b.life-=dt;b.x+=b.vx*dt;b.y+=b.vy*dt;});
+      bullets=bullets.filter(b=>b.life>0&&Math.abs(b.x-player.x)<800&&Math.abs(b.y-player.y)<800);drones=drones.filter(d=>d.hp>0);
+      particles=particles.filter(p=>p.life>0);
+      if(drones.length===0){wave++;for(let i=0;i<5+wave;i++)spawn();hp=Math.min(100,hp+15);updateHUD();}
+      if(drones.length<3&&Math.random()<dt*.8)spawn();
+      updateHUD();
+    }
+    function draw(t){
+      ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);ctx.clearRect(0,0,innerWidth,innerHeight);
+      const grd=ctx.createRadialGradient(innerWidth/2,innerHeight/2,20,innerWidth/2,innerHeight/2,innerWidth*.7);grd.addColorStop(0,'#182736');grd.addColorStop(1,'#060911');ctx.fillStyle=grd;ctx.fillRect(0,0,innerWidth,innerHeight);
+      ctx.save();ctx.translate(innerWidth/2-player.x,innerHeight/2-player.y);
+      ctx.strokeStyle='rgba(56,189,248,.09)';ctx.lineWidth=1;for(let x=-1000;x<1000;x+=50){ctx.beginPath();ctx.moveTo(x,-1000);ctx.lineTo(x,1000);ctx.stroke();}for(let y=-1000;y<1000;y+=50){ctx.beginPath();ctx.moveTo(-1000,y);ctx.lineTo(1000,y);ctx.stroke();}
+      bullets.forEach(b=>{ctx.fillStyle='#fef08a';ctx.beginPath();ctx.arc(b.x,b.y,3,0,Math.PI*2);ctx.fill();});
+      drones.forEach(d=>{ctx.save();ctx.translate(d.x,d.y);ctx.rotate(d.phase);ctx.fillStyle='#1e293b';ctx.fillRect(-18,-7,36,14);ctx.fillStyle='#ef4444';ctx.beginPath();ctx.arc(0,0,8,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#38bdf8';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(-32,-18);ctx.lineTo(-14,-8);ctx.moveTo(32,-18);ctx.lineTo(14,-8);ctx.moveTo(-32,18);ctx.lineTo(-14,8);ctx.moveTo(32,18);ctx.lineTo(14,8);ctx.stroke();ctx.restore();});
+      particles.forEach(p=>{ctx.globalAlpha=Math.max(0,p.life*2);ctx.fillStyle='#fb923c';ctx.fillRect(p.x,p.y,5,5);ctx.globalAlpha=1;});
+      ctx.restore();
+      ctx.save();ctx.translate(innerWidth/2,innerHeight/2);ctx.rotate(player.angle);ctx.fillStyle='#e2e8f0';ctx.beginPath();ctx.moveTo(18,0);ctx.lineTo(-12,-11);ctx.lineTo(-7,0);ctx.lineTo(-12,11);ctx.closePath();ctx.fill();ctx.restore();
+    }
+  </script>
+</body>
+</html>
